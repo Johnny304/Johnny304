@@ -2,6 +2,9 @@ __pycache__/
 *.pyc
 *.pyo
 reports/
+charts/
+venv/
+.venv/
 *.html
 .env
 
