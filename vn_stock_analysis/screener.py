@@ -61,15 +61,20 @@ def get_all_usdt_tickers() -> pd.DataFrame:
     return df.sort_values("vol_usdt_24h", ascending=False).reset_index(drop=True)
 
 
-def get_weekly_candles(symbol: str, limit: int = 100) -> pd.DataFrame:
+def get_candles(symbol: str, bar: str = "1W", limit: int = 100) -> pd.DataFrame:
     """
-    Fetch up to *limit* weekly candles for *symbol* from OKX.
+    Fetch up to *limit* candles for *symbol* from OKX.
+
+    Parameters
+    ----------
+    bar : OKX interval – '1D', '2D', '3D', '1W', '1M', '4H', …
+
     Returns DataFrame: time, open, high, low, close, volume (base), vol_usdt
     """
     try:
         data = _get("/market/history-candles", {
             "instId": symbol,
-            "bar": "1W",
+            "bar": bar,
             "limit": limit,
         })
         candles = data.get("data", [])
@@ -91,6 +96,11 @@ def get_weekly_candles(symbol: str, limit: int = 100) -> pd.DataFrame:
         return df
     except Exception:
         return pd.DataFrame()
+
+
+def get_weekly_candles(symbol: str, limit: int = 100) -> pd.DataFrame:
+    """Backward-compatible alias for weekly candles."""
+    return get_candles(symbol, bar="1W", limit=limit)
 
 
 # ── Indicators (fast, numpy-based) ──────────────────────────────────────────
@@ -124,9 +134,9 @@ def calc_atr(df: pd.DataFrame, period: int = 14) -> float:
 # ── Screener core ─────────────────────────────────────────────────────────────
 
 
-def _screen_symbol(symbol: str) -> Optional[dict]:
-    """Fetch weekly data and compute EMA20 signal for one symbol."""
-    df = get_weekly_candles(symbol, limit=100)
+def _screen_symbol(symbol: str, bar: str = "1W") -> Optional[dict]:
+    """Fetch OHLCV and compute EMA20 signal for one symbol on *bar* timeframe."""
+    df = get_candles(symbol, bar=bar, limit=100)
     if len(df) < 22:   # need at least 22 bars for stable EMA20
         return None
 
@@ -144,26 +154,25 @@ def _screen_symbol(symbol: str) -> Optional[dict]:
     above_ema20 = last_close > last_ema20
     above_ema50 = last_close > last_ema50 if not pd.isna(last_ema50) else None
 
-    # % distance from EMA20
     dist_ema20 = (last_close - last_ema20) / last_ema20 * 100
-
-    # RSI weekly
     rsi = calc_rsi(close, 14)
 
-    # ATR (relative)
     atr = calc_atr(df, 14)
     atr_pct = atr / last_close * 100 if last_close > 0 else float("nan")
 
-    # 4-week performance
-    perf_4w = (last_close / close.iloc[-5] - 1) * 100 if len(close) >= 5 else float("nan")
+    # Short / medium lookbacks (~30d / ~90d) depending on timeframe
+    # 1W → 5 / 13 bars; 3D → 10 / 30 bars; 1D → 30 / 90 bars
+    short_n, mid_n = {
+        "1W": (5, 13),
+        "3D": (10, 30),
+        "2D": (15, 45),
+        "1D": (30, 90),
+    }.get(bar, (5, 13))
 
-    # 12-week performance
-    perf_12w = (last_close / close.iloc[-13] - 1) * 100 if len(close) >= 13 else float("nan")
+    perf_short = (last_close / close.iloc[-short_n] - 1) * 100 if len(close) >= short_n else float("nan")
+    perf_mid = (last_close / close.iloc[-mid_n] - 1) * 100 if len(close) >= mid_n else float("nan")
 
-    # Trend: SMA20 slope
     ema20_slope = (last_ema20 - ema20.iloc[-4]) / ema20.iloc[-4] * 100 if len(ema20) >= 4 else 0
-
-    # EMA20 trend direction
     ema20_up = ema20_slope > 0
 
     return {
@@ -175,11 +184,12 @@ def _screen_symbol(symbol: str) -> Optional[dict]:
         "above_ema50": above_ema50,
         "ema20_slope_pct": round(ema20_slope, 3),
         "ema20_up": ema20_up,
-        "rsi_weekly": rsi,
-        "perf_4w_pct": round(perf_4w, 2) if not pd.isna(perf_4w) else None,
-        "perf_12w_pct": round(perf_12w, 2) if not pd.isna(perf_12w) else None,
+        "rsi_weekly": rsi,   # RSI on selected TF (name kept for CSV compat)
+        "perf_4w_pct": round(perf_short, 2) if not pd.isna(perf_short) else None,
+        "perf_12w_pct": round(perf_mid, 2) if not pd.isna(perf_mid) else None,
         "atr_pct": round(atr_pct, 2) if not pd.isna(atr_pct) else None,
         "candles": len(df),
+        "bar": bar,
     }
 
 
@@ -188,9 +198,10 @@ def run_screener(
     top_n: int = 300,
     workers: int = 8,       # kept for API compat, not used (sequential mode)
     progress_cb=None,
+    bar: str = "1W",
 ) -> pd.DataFrame:
     """
-    Screen all OKX USDT spot pairs for weekly EMA20 position.
+    Screen all OKX USDT spot pairs for EMA20 position on *bar* timeframe.
 
     Parameters
     ----------
@@ -198,6 +209,7 @@ def run_screener(
     top_n        : Max number of pairs to screen (sorted by volume)
     workers      : Unused (sequential mode for OKX stability)
     progress_cb  : Optional callback(done, total) for progress reporting
+    bar          : OKX candle interval – '1W', '3D', '1D', …
 
     Returns
     -------
@@ -212,7 +224,7 @@ def run_screener(
 
     for i, sym in enumerate(symbols):
         time.sleep(_CALL_DELAY)
-        result = _screen_symbol(sym)
+        result = _screen_symbol(sym, bar=bar)
         if result:
             row = tickers[tickers["symbol"] == sym].iloc[0]
             result["vol_usdt_24h"] = row["vol_usdt_24h"]
