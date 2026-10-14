@@ -176,6 +176,7 @@ class CV:
         self.bullets(
             [
                 "Developed a Python-based replenishment model to standardize planning logic, improve data accuracy, and accelerate decision-making.",
+                "Built Power BI and HTML dashboards with SQL and Python to visualize OTIF, supplier performance, demand fulfillment, and demand fluctuation, improving performance transparency and data accuracy.",
                 "Built an end-to-end automation tool for system data input and data extraction, reducing manual planning workload by approximately 80%.",
             ]
         )
@@ -259,7 +260,7 @@ class CV:
             [
                 "Core skills: Production planning, inventory optimization, warehouse operations, transportation management, vendor and 3PL coordination",
                 "Soft skills: Detail-oriented, English communication, teamwork, problem solving",
-                "Technical skills: Microsoft Office, Python, data analytics, KPI dashboards, process automation",
+                "Technical skills: Microsoft Office, Power BI, SQL, Python, HTML dashboards, data analytics, KPI dashboards, process automation",
             ]
         )
 
